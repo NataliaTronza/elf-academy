@@ -2747,7 +2747,7 @@ WATCH.people = () => {
   onRosterChange();
 };
 WATCH.canes = (c, p) => { renderRoster(p); if (!$('#gradZone').hidden) renderDiplomas(); };
-const cleanCode = (c) => String(c || '').trim().toLowerCase().replace(/[^a-z0-9-]/g, '').slice(0, 14);
+const cleanCode = (c) => String(c || '').trim().toLowerCase().replace(/[^\p{L}\p{N}-]/gu, '').slice(0, 14);
 const loadScript = (src) => new Promise((ok, no) => { const s = document.createElement('script'); s.src = src; s.onload = ok; s.onerror = no; document.head.appendChild(s); });
 const timeout = (ms) => new Promise((_, no) => setTimeout(() => no(new Error('timeout')), ms));
 async function joinRoom(raw) {
@@ -2807,7 +2807,7 @@ function showRoomChip() {
 function buildRoomMenu() {
   const box = $('#mapMenu .mroom'); if (!box) return;
   box.innerHTML = ONLINE
-    ? `<div class="mroom-t">Room <b>${esc(CODE)}</b></div><button data-r="copy">🔗 Copy the invite link</button><button data-r="reset">🧹 Reset the room</button><button data-r="leave">🚪 Leave the room</button>`
+    ? `<div class="mroom-t">Room <b>${esc(CODE)}</b></div><button data-r="copy">🔗 Copy the invite link</button><button data-r="reset">🧹 Reset the room</button><button data-r="leave">🚪 Change the room</button>`
     : `<div class="mroom-t">On one screen</div><button data-r="leave">🔗 Join a room instead</button><button data-r="reset">🧹 Reset the academy</button>`;
 }
 async function copyInvite() {
@@ -2841,11 +2841,14 @@ function initGate() {
   };
   btn.onclick = go;
   input.onkeydown = (e) => { if (e.key === 'Enter') go(); };
-  $('#roomNew').onclick = () => { input.value = rand(['snow', 'tinsel', 'cocoa', 'jingle', 'holly', 'frost', 'cookie', 'sleigh']) + (10 + Math.floor(Math.random() * 90)); input.focus(); };
+  $('#roomNew').onclick = () => { input.value = rand(['snow', 'tinsel', 'cocoa', 'jingle', 'holly', 'frost', 'cookie', 'sleigh']) + (10 + Math.floor(Math.random() * 90)); go(); };
   $('#roomSolo').onclick = () => { close(); startLocal(); };
+  /* an invite link (?room=) joins straight away; the plain link always shows this screen,
+     with the last room filled in, so anyone can start a new room instead */
   const first = cleanCode(urlRoom || (saved !== 'solo' ? saved : ''));
-  if (urlRoom || saved === '' || saved !== 'solo') { open(); if (first) { input.value = first; if (urlRoom || saved) go(); } }
-  else { close(); startLocal(); }
+  if (urlRoom && first) { open(); input.value = first; go(); }
+  else if (saved === 'solo' && !urlRoom) { close(); startLocal(); }
+  else { open(); if (first) { input.value = first; msg.className = 'gate-msg'; msg.textContent = `Last time you were in room "${first}". Press Join to go back, or New room to start another one.`; } }
 }
 
 /* ================= boot ================= */
