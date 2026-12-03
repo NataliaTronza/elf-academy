@@ -729,6 +729,26 @@ body.gated{overflow:hidden}
 .schip{display:flex;align-items:center;gap:8px;background:var(--t-grain),linear-gradient(180deg,#FFFFFF,#EEF6FD);border:1px solid rgba(120,160,200,.5);border-radius:99px;padding:4px 14px 4px 6px;font-size:15px;box-shadow:0 2px 6px rgba(60,90,130,.15)}
 .schip b{font-weight:800}
 .schip.me{box-shadow:0 0 0 2.5px var(--gold)}
+/* shared snowball fight: whose turn, greyed-out misses, final ranking */
+.sbturn{display:flex;align-items:center;justify-content:center;gap:10px;width:fit-content;max-width:100%;margin:14px auto 0;position:relative;z-index:3;background:var(--t-grain),linear-gradient(180deg,#FFFFFF,#EEF6FD);border:1px solid rgba(120,160,200,.55);border-radius:99px;padding:5px 8px 5px 6px;font-size:17px;line-height:1.25;box-shadow:0 2px 8px rgba(60,90,130,.18)}
+.sbturn.mine{box-shadow:0 0 0 3px var(--gold),0 4px 14px rgba(200,150,0,.35);animation:sbpulse 1.8s ease-in-out infinite}
+.sbturn.nudge{animation:wobble .45s}
+.sbturn .sbpass{font:inherit;font-size:13px;font-weight:700;background:none;border:0;color:var(--ink-soft);text-decoration:underline;text-underline-offset:3px;cursor:pointer;padding:2px 8px;white-space:nowrap}
+@keyframes sbpulse{50%{transform:scale(1.03)}}
+.snowmen.wait .sm{cursor:not-allowed}
+.snowmen.wait .sm:hover .body{transform:none}
+.sm.missed{filter:grayscale(.7);opacity:.42;pointer-events:none}
+.splat b.good{color:var(--green);text-shadow:0 2px 0 #fff,0 0 14px #fff,0 0 4px #fff}
+.schip .sbt{font-size:17px;margin-left:-2px}
+.schip.turn{box-shadow:0 0 0 2.5px var(--red)}
+.schip.me.turn{box-shadow:0 0 0 2.5px var(--red),0 0 0 5px var(--gold)}
+.sbrank{display:grid;gap:8px;max-width:420px;margin:16px auto 0;text-align:left}
+.sbrow{display:flex;align-items:center;gap:10px;background:var(--t-grain),linear-gradient(180deg,#FFFFFF,#EEF6FD);border:1px solid rgba(120,160,200,.5);border-radius:16px;padding:6px 14px 6px 8px;font-size:17px}
+.sbrow b{font-weight:800}
+.sbrow > span:last-child{margin-left:auto;color:var(--ink-soft);font-size:15px;white-space:nowrap}
+.sbrow.me{box-shadow:0 0 0 2.5px var(--gold)}
+.sbpl{width:26px;text-align:center;font-weight:800}
+@media (max-width:520px){.sbturn{font-size:15px;border-radius:18px}.sbrow{font-size:15px}}
 .whoby{display:inline-flex;align-items:center;gap:4px;font-weight:800;margin-left:4px}
 .whoby .av{--s:24px}
 .letterc .hit{display:inline-flex;align-items:center;gap:4px}
@@ -868,7 +888,7 @@ body.gated{overflow:hidden}
     </div>
 
     <h3 class="sub">Snowball fight</h3>
-    <p class="lead">Read the definition, then hit the snowman holding the right word. Miss, and the snowman fights back.</p>
+    <p class="lead">One arena for the whole team, and you throw in turns. Read the definition aloud, then hit the snowman holding the right word. Miss, and the snowball goes to the next elf.</p>
     <div id="snowball"></div>
     <div class="sboard" id="snowBoard" hidden></div>
 
@@ -1585,7 +1605,7 @@ function starters(boxId, taId, list) {
 function onRosterChange() {
   renderRoster(); renderAvGrid(); renderBadges(); renderMeCard();
   renderPicker('letterPick', 'letter'); renderPicker('wishPick', 'wish');
-  renderLetters(); renderTree(); renderRace(); renderJury(); refreshMemory(); renderSnowBoard(); renderMail();
+  renderLetters(); renderTree(); renderRace(); renderJury(); refreshMemory(); renderSnow(); renderMail();
   if (!$('#gradZone').hidden) renderDiplomas();
 }
 
@@ -1730,58 +1750,153 @@ const VOCAB = [
   ['reindeer', 'Santa\'s animals with big antlers. They pull the sleigh.'],
   ['snowflake', 'One tiny piece of snow. No two are the same.'],
 ];
-/* everyone throws on their own screen; the scores line up under the arena for the whole room */
+/* One arena for the whole room, and the elves throw in turns.
+   R.snow = { seed, round, who, hits:{id:n}, throws:{id:n}, miss:[word], last:{k, by, w, ok, r}, done }
+   A hit moves everyone to the next definition; a miss greys that snowman out. Either way the snowball goes to the next elf. */
+const SB_N = 15;
+const SB = { started: false, k: 0, key: '', round: 0, busy: false, again: false, sending: false };
+function snowSeed() {
+  const s = R.snow || {}; if (s.seed) return s.seed;
+  let h = 7; for (const c of (CODE || 'solo')) h = (Math.imul(h, 31) + c.charCodeAt(0)) >>> 0;
+  return h || 7;
+}
+const sbOrder = (seed) => seededShuffle(VOCAB, seed).slice(0, SB_N);
+function sbSix(seed, round) {
+  const cur = sbOrder(seed)[round];
+  const others = seededShuffle(VOCAB.filter(v => v !== cur), seed + round * 7919 + 1).slice(0, 5);
+  return seededShuffle([cur, ...others], seed + round * 104729 + 2);
+}
+/* whose turn: R.snow.who, or the first elf; with nobody registered on one screen, anyone throws */
+const sbTurn = () => elfById((R.snow || {}).who) || elves()[0] || null;
+function sbNext(id) { const list = elves(); if (!list.length) return null; const i = list.findIndex(e => e.id === id); return list[(i + 1) % list.length].id; }
+const sbCanThrow = () => { const t = sbTurn(); return !ONLINE || !t || t.id === me(); };
+
 function renderSnowBoard() {
   const box = $('#snowBoard'); if (!box) return;
-  const sc = R.snow || {}, list = elves().filter(e => sc[e.id]);
-  box.hidden = !ONLINE || !list.length;
-  box.innerHTML = list.sort((a, b) => (sc[b.id].h || 0) - (sc[a.id].h || 0)).map(e => { const s = sc[e.id]; return `<span class="schip${e.id === me() ? ' me' : ''}">${avHTML(e.avatar, 34)}<b>${esc(e.name)}</b><span>❄️ ${s.h || 0}${s.d ? ' · done' : ` · round ${Math.min(15, (s.r || 0) + 1)}`}</span></span>`; }).join('');
+  const s = R.snow || {}, hits = s.hits || {}, list = elves(), t = sbTurn();
+  box.hidden = !list.length || !!s.done;
+  box.innerHTML = list.map(e => `<span class="schip${e.id === me() ? ' me' : ''}${t && t.id === e.id ? ' turn' : ''}">${avHTML(e.avatar, 34)}<b>${esc(e.name)}</b><span>❄️ ${hits[e.id] || 0}</span>${t && t.id === e.id ? '<span class="sbt">🎯</span>' : ''}</span>`).join('');
 }
-WATCH.snow = () => renderSnowBoard();
+function renderSnow() {
+  const root = $('#snowball'); if (!root) return;
+  const s = R.snow || {}, last = s.last || null, anim = LOUD;
+  if (SB.busy) { SB.again = true; return; }
+  const k = last ? last.k : 0;
+  if (SB.started && k !== SB.k) {
+    SB.k = k;
+    const sm = anim && last && last.r === SB.round && $$('.sm', root).find(b => b.dataset.w === last.w);
+    if (sm) {
+      SB.busy = true;
+      sbAnimate(root, sm, last, () => { SB.busy = false; drawSnow(root, true); renderSnowBoard(); if (SB.again) { SB.again = false; renderSnow(); } });
+      return;
+    }
+  }
+  SB.k = k; SB.started = true;
+  drawSnow(root, anim); renderSnowBoard();
+}
+function drawSnow(root, anim) {
+  const s = R.snow || {}, seed = snowSeed(), round = Math.min(s.round || 0, SB_N), done = !!s.done || round >= SB_N;
+  const key = seed + ':' + round + ':' + (done ? 1 : 0);
+  SB.round = round;
+  if (done) {
+    if (SB.key === key) return;
+    SB.key = key;
+    const hits = s.hits || {}, throws = s.throws || {};
+    const ranked = elves().filter(e => throws[e.id]).sort((a, b) => ((hits[b.id] || 0) - (hits[a.id] || 0)) || ((throws[a.id] || 0) - (throws[b.id] || 0)));
+    const allT = Object.values(throws).reduce((a, b) => a + b, 0), allH = Object.values(hits).reduce((a, b) => a + b, 0);
+    const rows = ranked.map((e, i) => `<div class="sbrow${e.id === me() ? ' me' : ''}"><span class="sbpl">${['🥇', '🥈', '🥉'][i] || (i + 1)}</span>${avHTML(e.avatar, 44)}<b>${esc(e.name)}</b><span>${hits[e.id] || 0} hit${(hits[e.id] || 0) === 1 ? '' : 's'} · ${throws[e.id]} throw${throws[e.id] === 1 ? '' : 's'}</span></div>`).join('');
+    root.innerHTML = `<div class="arena"><div class="endcard"><h3>${allT && allT === allH ? 'Perfect aim, team!' : 'Snowball fight over'}</h3>
+      <p style="font-size:20px">${allH} snowmen down with ${allT} snowballs.</p>${rows ? `<div class="sbrank">${rows}</div>` : ''}
+      <button class="btn red mt" id="sbAgain">Play again</button></div></div>`;
+    if (anim) { play('fanfare'); confettiAt(root, 90); }
+    const mine = me() || (ONLINE ? null : 'x');
+    if (anim && mine && throws[mine] >= 3 && throws[mine] === hits[mine]) ach('snowperfect', 'Not a single miss in the snowball fight. The snowmen have filed a complaint.', '🎯');
+    return;
+  }
+  const order = sbOrder(seed), cur = order[round];
+  if (SB.key !== key) {
+    SB.key = key;
+    root.innerHTML = `<div class="arena"><div class="defbar"><div class="def">${cur[1]}</div><div class="meta">Round ${round + 1} of ${SB_N}</div></div>
+      <div class="sbturn"></div>
+      <div class="snowmen">${sbSix(seed, round).map(v => `<button class="sm" data-w="${esc(v[0])}" aria-label="${esc(v[0])}"><span class="body"></span><span class="sign">${esc(v[0])}</span></button>`).join('')}</div>
+      <div class="splat"><b></b></div></div>`;
+  }
+  const miss = s.miss || [];
+  $$('.sm', root).forEach(b => b.classList.toggle('missed', miss.includes(b.dataset.w)));
+  const t = sbTurn(), mine = sbCanThrow(), many = elves().length > 1;
+  const bar = $('.sbturn', root);
+  bar.classList.toggle('mine', !!t && mine);
+  bar.hidden = !t;
+  if (t) bar.innerHTML = `${avHTML(t.avatar, 38)}<span>${ONLINE && t.id === me() ? '<b>Your turn!</b> Read the definition aloud and throw.' : ONLINE ? `<b>${esc(t.name)}</b> is throwing…` : `<b>${esc(t.name)}</b>, your turn!`}</span>${many ? '<button class="sbpass" type="button" title="Give the snowball to the next elf">Skip ⏭</button>' : ''}`;
+  $('.snowmen', root).classList.toggle('wait', !mine);
+}
+function sbAnimate(root, sm, last, done) {
+  play('whoosh');
+  sbThrow(root, sm, () => {
+    const by = elfById(last.by), name = by ? esc(by.name) : '';
+    if (last.ok) {
+      play('splat'); setTimeout(() => play('ding'), 120); sm.classList.add('down'); confettiAt(sm, 40, .7);
+      const sp = $('.splat', root);
+      sp.innerHTML = `<b class="good">${name ? name + ' got it!' : 'Got it!'}<br>“${esc(last.w)}”</b>`;
+      sp.classList.remove('show'); void sp.offsetWidth; sp.classList.add('show');
+      const mine = me() || (ONLINE ? null : 'x'), h = ((R.snow || {}).hits || {})[last.by] || 0;
+      if (last.by === mine && h === 5) ach('snow5', 'Hit five snowmen in the face. Affectionately.', '⛄');
+      setTimeout(done, 1300);
+    } else {
+      sm.classList.add('wobble');
+      const sp = $('.splat', root);
+      sp.innerHTML = ART.splat + `<b>Ouch! That one was<br>“${esc(last.w)}”</b>`;
+      sp.classList.remove('show'); void sp.offsetWidth; sp.classList.add('show'); play('splat'); play('wrong');
+      setTimeout(() => { sm.classList.remove('wobble'); done(); }, 800);
+    }
+  });
+}
+function sbThrow(root, target, cb) {
+  const arena = $('.arena', root), ar = arena.getBoundingClientRect(), tr = target.getBoundingClientRect();
+  const sx = ar.width / 2 - 17, sy = ar.height - 30, tx = tr.left - ar.left + tr.width / 2 - 17, ty = tr.top - ar.top + tr.height * .25 - 17;
+  if (!document.body.animate || reduced || !ar.width) { cb(); return; }
+  const b = document.createElement('div'); b.className = 'ball'; b.style.left = '0'; b.style.top = '0'; arena.append(b);
+  const mx = (sx + tx) / 2, my = Math.min(sy, ty) - 70;
+  const an = b.animate([{ transform: `translate(${sx}px,${sy}px) scale(1.4)` }, { transform: `translate(${mx}px,${my}px) scale(1.05)` }, { transform: `translate(${tx}px,${ty}px) scale(.8)` }], { duration: 480, easing: 'ease-in' });
+  an.onfinish = () => { b.remove(); cb(); };
+}
+WATCH.snow = () => renderSnow();
 function initSnowball() {
   const root = $('#snowball');
-  let order, round, hits, throws, busy;
-  const report = (done) => { if (me()) DB.set('snow/' + me(), { h: hits, t: throws, r: round, d: done ? 1 : 0 }); };
-  const start = () => { order = shuffle(VOCAB).slice(0, 15); round = 0; hits = 0; throws = 0; busy = false; draw(); };
-  function draw() {
-    if (round >= order.length) return end();
-    const cur = order[round], others = shuffle(VOCAB.filter(v => v !== cur)).slice(0, 5), six = shuffle([cur, ...others]);
-    root.innerHTML = `<div class="arena"><div class="defbar"><div class="def">${cur[1]}</div><div class="meta">Round ${round + 1} of ${order.length}<br>❄️ ${hits} hit${hits === 1 ? '' : 's'}</div></div>
-      <div class="snowmen">${six.map(v => `<button class="sm" data-w="${esc(v[0])}" aria-label="${esc(v[0])}"><span class="body"></span><span class="sign">${esc(v[0])}</span></button>`).join('')}</div>
-      <div class="splat"><b></b></div></div>`;
-    $('.snowmen', root).onclick = (ev) => {
-      const sm = ev.target.closest('.sm'); if (!sm || busy || sm.classList.contains('down')) return;
-      busy = true; throws++; play('whoosh');
-      throwAt(sm, () => {
-        if (sm.dataset.w === cur[0]) {
-          hits++; play('splat'); setTimeout(() => play('ding'), 120); sm.classList.add('down'); confettiAt(sm, 40, .7);
-          if (hits === 5) ach('snow5', 'Hit five snowmen in the face. Affectionately.', '⛄');
-          setTimeout(() => { round++; busy = false; report(round >= order.length); draw(); }, 900);
-        } else {
-          sm.classList.add('wobble'); const sp = $('.splat', root);
-          sp.innerHTML = ART.splat + `<b>Ouch! That one was<br>“${esc(sm.dataset.w)}”</b>`;
-          sp.classList.remove('show'); void sp.offsetWidth; sp.classList.add('show'); play('splat'); play('wrong');
-          setTimeout(() => { sm.classList.remove('wobble'); busy = false; report(false); }, 700);
-        }
-      });
-    };
-  }
-  function throwAt(target, cb) {
-    const arena = $('.arena', root), ar = arena.getBoundingClientRect(), tr = target.getBoundingClientRect();
-    const sx = ar.width / 2 - 17, sy = ar.height - 30, tx = tr.left - ar.left + tr.width / 2 - 17, ty = tr.top - ar.top + tr.height * .25 - 17;
-    const b = document.createElement('div'); b.className = 'ball'; b.style.left = '0'; b.style.top = '0'; arena.append(b);
-    const mx = (sx + tx) / 2, my = Math.min(sy, ty) - 70;
-    if (!b.animate || reduced) { b.remove(); cb(); return; }
-    const an = b.animate([{ transform: `translate(${sx}px,${sy}px) scale(1.4)` }, { transform: `translate(${mx}px,${my}px) scale(1.05)` }, { transform: `translate(${tx}px,${ty}px) scale(.8)` }], { duration: 480, easing: 'ease-in' });
-    an.onfinish = () => { b.remove(); cb(); };
-  }
-  function end() {
-    const pct = Math.round(hits / Math.max(1, throws) * 100);
-    root.innerHTML = `<div class="arena"><div class="endcard"><h3>${hits === order.length && throws === hits ? 'Perfect aim!' : 'Snowball fight over'}</h3><p style="font-size:20px">You hit ${hits} snowmen with ${throws} snowballs. Accuracy: ${pct}%.</p><button class="btn red mt" id="sbAgain">Play again</button></div></div>`;
-    $('#sbAgain').onclick = () => { start(); report(false); }; play('fanfare'); confettiAt(root, 90);
-    if (throws === hits) ach('snowperfect', 'Fifteen throws, fifteen hits. The snowmen have filed a complaint.', '🎯');
-  }
-  start();
+  root.addEventListener('click', async (ev) => {
+    if (ev.target.closest('#sbAgain')) {
+      const t = sbTurn();
+      DB.set('snow', { seed: 1 + Math.floor(Math.random() * 2e9), round: 0, who: t ? t.id : null });
+      return;
+    }
+    if (ev.target.closest('.sbpass')) {
+      const seed = snowSeed();
+      DB.tx('snow', (cur) => { cur = cur || {}; if (cur.done) return undefined; const t = elfById(cur.who) || elves()[0]; if (!t) return undefined; cur.seed = cur.seed || seed; cur.who = sbNext(t.id); return cur; });
+      return;
+    }
+    const sm = ev.target.closest('.sm');
+    if (!sm || SB.busy || SB.sending || sm.classList.contains('missed') || sm.classList.contains('down')) return;
+    if (!needMe()) return;
+    if (!sbCanThrow()) {
+      const bar = $('.sbturn', root); bar.classList.remove('nudge'); void bar.offsetWidth; bar.classList.add('nudge');
+      sm.classList.add('wobble'); setTimeout(() => sm.classList.remove('wobble'), 500); play('wrong'); return;
+    }
+    const t = sbTurn(), by = t ? t.id : 'x', w = sm.dataset.w, seed = snowSeed(), r0 = SB.round;
+    SB.sending = true;
+    await DB.tx('snow', (cur) => {
+      cur = cur || {};
+      const sd = cur.seed || seed, r = cur.round || 0, miss = cur.miss || [];
+      if (cur.done || r !== r0 || miss.includes(w)) return undefined;
+      const turn = elfById(cur.who) || elves()[0];
+      if (turn && turn.id !== by) return undefined;
+      const ok = w === sbOrder(sd)[r][0], hits = cur.hits || {}, throws = cur.throws || {};
+      throws[by] = (throws[by] || 0) + 1; if (ok) hits[by] = (hits[by] || 0) + 1;
+      const nr = ok ? r + 1 : r;
+      return { seed: sd, round: nr, who: turn ? sbNext(by) : null, hits, throws, miss: ok ? null : miss.concat(w), last: { k: ((cur.last || {}).k || 0) + 1, by, w, ok, r }, done: nr >= SB_N ? true : null };
+    });
+    SB.sending = false;
+  });
+  renderSnow();
 }
 
 /* ================= ORIENTATION: memory ================= */
