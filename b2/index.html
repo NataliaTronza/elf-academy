@@ -1878,8 +1878,25 @@ const MEDALS = ['🥇', '🥈', '🥉'], PLACE_CANES = [3, 2, 1];
 const mem = { up: [], lock: false, me: null, seed: null, drawnFound: '' };
 const memBack = () => mem.back || (mem.back = knitTile('#D7262E', '#FFFFFF', MOTIFS.flake, 19, 15));
 const racersMem = () => { const l = elves(); return l.length ? l : [{ id: 'solo', name: 'You', avatar: 'crown' }]; };
-const memSeed = () => (R.mem && R.mem.seed) || 1;
-const memLayout = () => seededShuffle(PAIRS.flatMap((p, i) => [{ k: i, t: p[0], c: 'v' }, { k: i, t: p[1], c: 'n', i: p[2] }]), memSeed());
+/* until someone starts a race, every room gets its own layout from its code */
+const memSeed = () => { if (R.mem && R.mem.seed) return R.mem.seed; let h = 17; for (const c of (CODE || 'solo')) h = (Math.imul(h, 31) + c.charCodeAt(0)) >>> 0; return (h % 1e9) + 1; };
+/* A layout that feels properly mixed: no card sits next to its partner (not even diagonally),
+   and no row or column is all verbs or all endings. The same seed gives the same layout on every screen. */
+function memLayoutFor(seed) {
+  const cards = PAIRS.flatMap((p, i) => [{ k: i, t: p[0], c: 'v' }, { k: i, t: p[1], c: 'n', i: p[2] }]);
+  const near = (a, b) => Math.abs(a % 4 - b % 4) <= 1 && Math.abs(Math.floor(a / 4) - Math.floor(b / 4)) <= 1;
+  const same = (ix) => ix.every(i => L[i].c === L[ix[0]].c);
+  let L;
+  for (let n = 0; n < 2000; n++) {
+    L = seededShuffle(cards, seed + n * 7919);
+    const pos = {}; L.forEach((c, i) => (pos[c.k] = pos[c.k] || []).push(i));
+    if (Object.values(pos).some(([a, b]) => near(a, b))) continue;
+    if ([0, 1, 2, 3].some(r => same([r * 4, r * 4 + 1, r * 4 + 2, r * 4 + 3]) || same([r, r + 4, r + 8, r + 12]))) continue;
+    return L;
+  }
+  return L;
+}
+const memLayout = () => memLayoutFor(memSeed());
 const boardOf = (id) => { const b = ((R.mem || {}).b || {})[id] || {}; return { f: b.f || [], m: b.m || 0, fin: b.fin || 0 }; };
 const memPlayer = () => ONLINE ? me() : (racersMem().some(r => r.id === mem.me) ? mem.me : racersMem()[0].id);
 const finishOrder = () => racersMem().filter(r => boardOf(r.id).fin).sort((a, b) => boardOf(a.id).fin - boardOf(b.id).fin).map(r => r.id);
